@@ -1,4 +1,11 @@
 {
+  "framework": null,
+  "buildCommand": null,
+  "outputDirectory": ".",
+  "functions": {
+    "api/chat.py": { "runtime": "@vercel/python@10.0.1" },
+    "api/validate.py": { "runtime": "@vercel/python@10.0.1" }
+  },
   "rewrites": [
     { "source": "/", "destination": "/chat.html" }
   ]
