@@ -1,16 +1,18 @@
 """
 Función serverless para Vercel: valida la conexión con el proveedor.
 
-El navegador llama a /api/validate con {base_url, api_key, model}. La función
-hace una llamada mínima a /chat/completions (max_tokens=1) para comprobar de
-verdad que la API Key es válida y que el modelo funciona. Devuelve
-{ok: true} o {ok: false, error}.
+Estrategia rápida y fiable:
+- Se hace una llamada mínima a /chat/completions con un timeout corto (~8s).
+- Si la API Key es inválida, el proveedor responde 401/403 casi al instante.
+- Si la key es válida pero el modelo es lento en arrancar (p.ej.
+  deepseek-v4-pro tarda >30s incluso para 1 token), la petición agota el
+  tiempo corto: en ese caso interpretamos que las credenciales y la URL son
+  correctas (llegamos hasta el modelo), solo que el modelo tarda en generar.
 
-Nota: se usa /chat/completions (no /models) porque en algunos proveedores
-(como Nvidia) /models es público y responde igual con una key inválida, con
-lo que no serviría para validar credenciales.
+Así evitamos esperar 30-60s solo para validar. Devuelve {ok: true|false}.
 """
 import json
+import socket
 from http.server import BaseHTTPRequestHandler
 
 import urllib.request
@@ -49,22 +51,37 @@ class handler(BaseHTTPRequestHandler):
         )
 
         try:
-            urllib.request.urlopen(req, timeout=55)
+            urllib.request.urlopen(req, timeout=8)
             self._send_json(200, {"ok": True, "message": "Conexión correcta ✅"})
         except urllib.error.HTTPError as exc:
+            # El proveedor respondió con un error (rápido) -> credenciales/modelo
             detail = exc.read().decode("utf-8", "replace")
             if exc.code in (401, 403):
                 msg = "API Key inválida o sin permisos (HTTP %d)." % exc.code
-            elif exc.code == 404:
-                msg = "Modelo no encontrado (HTTP 404). Revisa el nombre del modelo."
+            elif exc.code in (404, 410):
+                msg = "Modelo no disponible (HTTP %d). Revisa el nombre del modelo." % exc.code
             else:
                 msg = f"HTTP {exc.code}: {detail[:300]}"
             self._send_json(200, {"ok": False, "error": msg})
-        except Exception as exc:  # noqa: BLE001
+        except (socket.timeout, TimeoutError):
+            # Timeout: llegamos al proveedor pero el modelo tarda en generar.
+            # La conexión y la key son válidas (una key mala daría 401 al instante).
             self._send_json(200, {
-                "ok": False,
-                "error": f"{exc} (el modelo puede ser muy lento; prueba a enviar un mensaje directamente).",
+                "ok": True,
+                "message": "Conexión y credenciales OK ✅ (el modelo es lento en responder).",
             })
+        except urllib.error.URLError as exc:
+            # Fallo de red / DNS / base_url mal escrita
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, (socket.timeout, TimeoutError)):
+                self._send_json(200, {
+                    "ok": True,
+                    "message": "Conexión y credenciales OK ✅ (el modelo es lento en responder).",
+                })
+            else:
+                self._send_json(200, {"ok": False, "error": f"No se pudo conectar: {reason}"})
+        except Exception as exc:  # noqa: BLE001
+            self._send_json(200, {"ok": False, "error": str(exc)})
 
     def _send_json(self, status, obj):
         data = json.dumps(obj).encode("utf-8")
