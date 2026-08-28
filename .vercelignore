@@ -1,0 +1,11 @@
+# Archivos solo para ejecucion local (escritorio). NO deben desplegarse en Vercel.
+# Vercel intentaria tratar server.py como funcion serverless y fallaria
+# (ModuleNotFoundError: httpx), porque httpx solo se usa en el servidor local.
+server.py
+requirements-local.txt
+
+# Logs y basura
+*.log
+__pycache__/
+.venv/
+venv/
