@@ -1,0 +1,2 @@
+# Las funciones serverless en api/ solo usan la librería estándar de Python.
+# No se requieren dependencias para el despliegue en Vercel.

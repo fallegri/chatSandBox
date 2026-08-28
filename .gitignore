@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Logs
+*.log
+server.log
+
+# Vercel
+.vercel
+
+# OS / editores
+.DS_Store
+Thumbs.db
