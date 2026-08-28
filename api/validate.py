@@ -1,9 +1,14 @@
 """
 Función serverless para Vercel: valida la conexión con el proveedor.
 
-El navegador llama a /api/validate con {base_url, api_key, model} y esta
-función hace una llamada mínima al proveedor para comprobar que las
-credenciales y el modelo funcionan. Devuelve {ok: true} o {ok: false, error}.
+El navegador llama a /api/validate con {base_url, api_key, model}. La función
+hace una llamada mínima a /chat/completions (max_tokens=1) para comprobar de
+verdad que la API Key es válida y que el modelo funciona. Devuelve
+{ok: true} o {ok: false, error}.
+
+Nota: se usa /chat/completions (no /models) porque en algunos proveedores
+(como Nvidia) /models es público y responde igual con una key inválida, con
+lo que no serviría para validar credenciales.
 """
 import json
 from http.server import BaseHTTPRequestHandler
@@ -32,7 +37,7 @@ class handler(BaseHTTPRequestHandler):
             f"{base_url}/chat/completions",
             data=json.dumps({
                 "model": model,
-                "messages": [{"role": "user", "content": "ping"}],
+                "messages": [{"role": "user", "content": "hi"}],
                 "max_tokens": 1,
                 "stream": False,
             }).encode("utf-8"),
@@ -44,13 +49,22 @@ class handler(BaseHTTPRequestHandler):
         )
 
         try:
-            urllib.request.urlopen(req, timeout=30)
+            urllib.request.urlopen(req, timeout=55)
             self._send_json(200, {"ok": True, "message": "Conexión correcta ✅"})
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")
-            self._send_json(200, {"ok": False, "error": f"HTTP {exc.code}: {detail[:400]}"})
+            if exc.code in (401, 403):
+                msg = "API Key inválida o sin permisos (HTTP %d)." % exc.code
+            elif exc.code == 404:
+                msg = "Modelo no encontrado (HTTP 404). Revisa el nombre del modelo."
+            else:
+                msg = f"HTTP {exc.code}: {detail[:300]}"
+            self._send_json(200, {"ok": False, "error": msg})
         except Exception as exc:  # noqa: BLE001
-            self._send_json(200, {"ok": False, "error": str(exc)})
+            self._send_json(200, {
+                "ok": False,
+                "error": f"{exc} (el modelo puede ser muy lento; prueba a enviar un mensaje directamente).",
+            })
 
     def _send_json(self, status, obj):
         data = json.dumps(obj).encode("utf-8")
